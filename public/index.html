@@ -1252,7 +1252,8 @@ function updateBusy(){
     act.innerHTML = `<button class="stop" id="stopBtn">${I.stop}중지</button>`;
     $('#stopBtn').onclick = async () => { try{ await api('/api/rooms/'+r.id+'/stop',{method:'POST'}); toast('중지했어요'); }catch(e){ toast(e.message); } };
   } else {
-    busy.innerHTML = r.writer ? `<span style="color:var(--text3)">작성: ${esc(agent(r.writer).name)}</span>` : `<span style="color:var(--text3)">모두 읽기 전용</span>`;
+    busy.innerHTML = r.writer ? `<span style="color:var(--text3)">작성: ${esc(agent(r.writer).name)}</span>` : r.pendingWriter ? `<span style="color:var(--text3)">승인 전 · 파일 안 고침</span><button class="btn sm primary" id="approveBtn">계획 승인</button>` : `<span style="color:var(--text3)">모두 읽기 전용</span>`;
+    const ab = $('#approveBtn'); if (ab) ab.onclick = async () => { ab.disabled = true; try{ await api(`/api/rooms/${r.id}/messages`, { method:'POST', body:JSON.stringify({ text:'승인' }) }); }catch(e){ toast(e.message); ab.disabled = false; } };
     act.innerHTML = `<button class="send" id="sendBtn" title="보내기">${I.send}</button>`;
     $('#sendBtn').onclick = sendMsg;
   }
@@ -1755,17 +1756,20 @@ async function renderSelfup(){
   const last = d.last ? `<div style="margin-top:10px;padding:10px;border-radius:10px;background:var(--bg2,rgba(0,0,0,.04))"><div style="font-size:13px">마지막 적용: ${esc(d.last.branch)} (적용 전 ${esc(d.last.from)})</div><button class="btn" id="suRollback" style="margin-top:6px">⏪ 적용 전으로 되돌리기</button></div>` : '';
   box.innerHTML = `<p style="margin:0 0 8px;color:var(--text2);font-size:14px">하고 싶은 개선을 한 줄로 쓰면, AI들이 앱의 <b>복사본</b>에서 고쳐요. 지금 쓰는 앱은 안 건드려요. 끝나면 자동 검증 → 초록불이면 적용.</p>
     <div style="display:flex;gap:6px;margin-bottom:12px"><input id="suTitle" placeholder="예: 방 목록에 검색창 추가" style="flex:1"><button class="btn primary" id="suStart">시작</button></div>
+    <button class="btn" id="suResearch" style="width:100%;margin-bottom:12px">🔍 조사해서 제안받기 (위에 주제를 안 쓰면 UI/UX)</button>
     ${d.upgrades.length ? d.upgrades.map(row).join('') : '<p style="color:var(--text3);font-size:13px">진행 중인 업그레이드가 없어요.</p>'}${last}`;
-  $('#suStart').onclick = async () => {
-    const title = $('#suTitle').value.trim(); if (!title) return toast('무엇을 고칠지 한 줄 적어주세요');
-    $('#suStart').disabled = true;
+  const startSelfup = async (kind) => {
+    const title = $('#suTitle').value.trim(); if (!title && kind !== 'research') return toast('무엇을 고칠지 한 줄 적어주세요');
+    $('#suStart').disabled = $('#suResearch').disabled = true;
     try {
-      const r = await api('/api/selfup/start', { method:'POST', body:JSON.stringify({ title }) });
+      const r = await api('/api/selfup/start', { method:'POST', body:JSON.stringify({ title, kind }) });
       upsertRoom(r.room); closeOverlays(); await openRoom(r.roomId);
       const t = $('#inp'); if (t){ t.value = r.kickoff; autosize(); t.focus(); }
       toast('복사본을 만들었어요. 보내기를 누르면 시작해요');
-    } catch(e){ toast(e.message); $('#suStart').disabled = false; }
+    } catch(e){ toast(e.message); $('#suStart').disabled = $('#suResearch').disabled = false; }
   };
+  $('#suStart').onclick = () => startSelfup('upgrade');
+  $('#suResearch').onclick = () => startSelfup('research');
   box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
     const n = b.closest('[data-n]')?.dataset.n, a = b.dataset.a;
     if (a === 'room'){ closeOverlays(); openRoom(b.dataset.r); return; }

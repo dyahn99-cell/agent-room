@@ -393,6 +393,7 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
         const lg2 = fs.readFileSync(LOG, 'utf8'); const us = (await api('/api/usage')).body;
         check('안티그래비티: 실제 이벤트 형식(step_update)·사용 토큰 집계·대화 이어가기', ((us.antigravity || {}).tokensToday || 0) >= 1060 && lg2.includes('"--conversation","agy-conv-1"'), JSON.stringify([us.antigravity, lg2.slice(0, 300)])); }
       const mods = (await api('/api/models')).body;
+      { const lg3 = fs.readFileSync(LOG, 'utf8'); check('안티그래비티에도 위험 명령 거절 규칙 전달 (git push)', lg3.includes('--settings') && lg3.includes('command(git push)'), lg3.slice(0, 300)); }
       { const om = ((mods.opencode || {}).models || []).map((x) => x.id);
         check('오픈코드 모델: 날짜·특수문자 붙은 이름도 목록에 (딥시크 @1217)', om.includes('deepseek/deepseek-v4@1217') && om.includes('openrouter/deepseek/deepseek-r2:free') && om.includes('opencode/big-pickle'), JSON.stringify(om)); }
       const am = (mods.antigravity || {}).models || [];
@@ -425,6 +426,14 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
       { const l = (await api('/api/selfup')).body; const v = await api('/api/selfup/verify', { method: 'POST', body: JSON.stringify({ name: 'nope' }) }); const ap = await api('/api/selfup/apply', { method: 'POST', body: JSON.stringify({ name: 'nope' }) }); const rb = await api('/api/selfup/rollback', { method: 'POST' });
         check('스스로 업그레이드: 목록·없는 항목 거절·되돌릴 기록 없음', Array.isArray(l.upgrades) && v.status === 404 && ap.status === 404 && rb.status === 404, JSON.stringify([l, v.status, ap.status, rb.status])); }
       check('템플릿으로 방 만들기 (패널 + 방 메모)', t.length >= 4 && JSON.stringify(r.members) === JSON.stringify(['marcus', 'hunter', 'sage', 'ledger']) && /공정하게 비교/.test(r.memo || ''), JSON.stringify([t.length, r.members, r.memo]));
+    { if (require('fs').existsSync(path.join(ROOT, '.git'))) { const rr = (await api('/api/selfup/start', { method: 'POST', body: JSON.stringify({ kind: 'research' }) })).body; const rm = rr.roomId ? await room(rr.roomId) : {};
+        check('조사해서 배우기: 복사본 방 + 승인 전 작성 권한 없음', !!rr.branch && rm.writer === null && rm.pendingWriter === 'claude' && /docs\/research/.test(rm.memo || '') && /고치지 마/.test(rr.kickoff || ''), JSON.stringify([rr.error, rm.writer, rm.pendingWriter]));
+        if (rr.roomId) { const say = async (t) => { await api(`/api/rooms/${rr.roomId}/messages`, { method: 'POST', body: JSON.stringify({ text: t }) }); await api(`/api/rooms/${rr.roomId}/stop`, { method: 'POST' }); return room(rr.roomId); };
+          const no = []; for (const t of ['승인 안 해', '승인하지 마', '아직 진행해도 돼?', '진행해 보면 어떨까']) no.push((await say(t)).writer);
+          check('승인 게이트: 거절·질문 문장은 승인으로 안 봄', no.every((w) => w === null), JSON.stringify(no));
+          const yes = await say('1번 승인');
+          check('승인 게이트: "1번 승인" 뒤에 작성 권한 생김', yes.writer === 'claude' && !yes.pendingWriter, JSON.stringify([yes.writer, yes.pendingWriter])); }
+        if (rr.branch) { execFileSync('git', ['-C', ROOT, 'worktree', 'remove', '--force', rm.cwd]); execFileSync('git', ['-C', ROOT, 'branch', '-qD', rr.branch]); } } }
       const t2 = (await api('/api/templates', { method: 'POST', body: JSON.stringify({ name: '주간 회의', kickoff: '이번 주: ()', mode: 'blind', fromRoom: rid }) })).body;
       const mine = t2.find((x) => x.name === '주간 회의');
       const rid2 = (await api('/api/rooms', { method: 'POST', body: JSON.stringify({ title: 'x', cwd: d, templateId: mine.id }) })).body.id;
