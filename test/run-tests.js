@@ -393,6 +393,8 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
         const lg2 = fs.readFileSync(LOG, 'utf8'); const us = (await api('/api/usage')).body;
         check('안티그래비티: 실제 이벤트 형식(step_update)·사용 토큰 집계·대화 이어가기', ((us.antigravity || {}).tokensToday || 0) >= 1060 && lg2.includes('"--conversation","agy-conv-1"'), JSON.stringify([us.antigravity, lg2.slice(0, 300)])); }
       const mods = (await api('/api/models')).body;
+      { const om = ((mods.opencode || {}).models || []).map((x) => x.id);
+        check('오픈코드 모델: 날짜·특수문자 붙은 이름도 목록에 (딥시크 @1217)', om.includes('deepseek/deepseek-v4@1217') && om.includes('openrouter/deepseek/deepseek-r2:free') && om.includes('opencode/big-pickle'), JSON.stringify(om)); }
       const am = (mods.antigravity || {}).models || [];
       check('안티그래비티 모델 목록 (agy models)', am.length === 4 && am[1].id === 'gemini-3.1-pro-high' && /Gemini 3.1 Pro \(High\)/.test(am[1].name) && am[3].id === 'claude-opus-5-5', JSON.stringify(am));
       check('모델 이름에 버전이 보임 (클로드·코덱스)', (mods.claude.models.find((x) => x.id === 'claude-opus-5-5') || {}).name === 'Opus 5.5' && mods.claude.models.some((x) => /최신 자동/.test(x.name)), JSON.stringify(mods.claude.models.map((x) => x.name)));

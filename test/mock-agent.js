@@ -16,7 +16,7 @@ async function main() {
   if (sub === 'login') { console.log('Logged in using ChatGPT'); return; }
   if (sub === 'sandbox') return;
   if (sub === 'debug') { console.log(JSON.stringify({ models: [] })); return; }
-  if (sub === 'models') { console.log('opencode/big-pickle'); return; }
+  if (sub === 'models') { console.log('opencode/big-pickle\ndeepseek/deepseek-v4@1217\nopenrouter/deepseek/deepseek-r2:free  (free)'); return; }
   let prompt = '';
   if (kind === 'claude') prompt = fs.readFileSync(0, 'utf8');
   else if (kind === 'opencode') prompt = args[args.length - 1];

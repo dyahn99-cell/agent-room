@@ -16,7 +16,7 @@ const UPLOADS = path.join(DATA, 'uploads');
 const SHADOW = path.join(DATA, 'shadow');
 const AVATARS = path.join(DATA, 'avatars');
 const KNOW = path.join(DATA, 'knowledge');
-const VERSION = '0.13.1';
+const VERSION = '0.13.2';
 const PIDS_FILE = path.join(DATA, 'pids.json');
 for (const d of [DATA, ROOMS_DIR, UPLOADS, SHADOW, AVATARS, KNOW]) fs.mkdirSync(d, { recursive: true });
 
@@ -148,9 +148,10 @@ async function loadModels() {
   }
   if (availability.opencode) {
     const r = await run(config.agents.opencode.command, ['models'], { timeout: 40000 });
-    const ids = r.stdout.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/[\w.:/-]+$/.test(l));
+    // 한 줄에 모델 하나: 앞의 첫 단어만 보고, "회사/이름" 모양이면 특수문자(@ + 등)가 있어도 받아요
+    const ids = [...new Set(r.stdout.replace(/\x1b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim().split(/\s+/)[0] || '').filter((l) => /^[^\s/]+\/\S+$/.test(l) && !/^https?:/.test(l)))];
     const free = ids.filter((i) => /free|big-pickle/.test(i)), rest = ids.filter((i) => !free.includes(i));
-    for (const i of [...free, ...rest].slice(0, 120)) out.opencode.models.push({ id: i, name: i.replace(/^opencode\//, '') + (free.includes(i) ? ' · 무료' : '') });
+    for (const i of [...free, ...rest].slice(0, 400)) out.opencode.models.push({ id: i, name: i.replace(/^opencode\//, '') + (free.includes(i) ? ' · 무료' : '') });
   }
   if (availability.antigravity) {
     // agy models: 로그인된 계정으로 쓸 수 있는 모델 목록 (추론 강도는 모델 이름에 포함: 예 gemini-3.1-pro-high)
@@ -1751,7 +1752,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (p === '/api/models' && req.method === 'GET') {
-      if (!modelCache || url.searchParams.get('refresh')) await loadModels();
+      if (!modelCache || url.searchParams.get('refresh') || now() - modelCache.at > 10 * 60 * 1000) await loadModels(); // 10분 지나면 새로 불러와요
       return send(res, 200, modelCache.data);
     }
     if (p === '/api/usage' && req.method === 'GET') return send(res, 200, usage);
