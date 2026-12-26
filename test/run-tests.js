@@ -402,6 +402,9 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
       fs.writeFileSync(LOG, '');
       await api(`/api/rooms/${rid}/messages`, { method: 'POST', body: JSON.stringify({ text: '@안티그래비티 모델확인' }) }); await idle(rid);
       check('안티그래비티: 고른 모델을 --model 로 전달', fs.readFileSync(LOG, 'utf8').includes('"--model","gemini-3.1-pro-high"'), fs.readFileSync(LOG, 'utf8').slice(0, 200));
+      await api(`/api/rooms/${rid}`, { method: 'PATCH', body: JSON.stringify({ agents: { claude: { model: 'claude-newmodel-9' } } }) });
+      { const cm = ((await api('/api/models')).body.claude || {}).models || []; check('직접 입력한 클로드 모델이 목록에 남음', cm.some((x) => x.id === 'claude-newmodel-9' && /직접 입력/.test(x.name)), JSON.stringify(cm.slice(-3))); }
+      await api(`/api/rooms/${rid}`, { method: 'PATCH', body: JSON.stringify({ agents: { claude: { model: '' } } }) });
       await api(`/api/rooms/${rid}`, { method: 'PATCH', body: JSON.stringify({ agents: { antigravity: { model: '' } } }) });
       await api(`/api/rooms/${rid}`, { method: 'PATCH', body: JSON.stringify({ writer: 'antigravity' }) });
       await api(`/api/rooms/${rid}/messages`, { method: 'POST', body: JSON.stringify({ text: '@안티그래비티 써줘' }) });

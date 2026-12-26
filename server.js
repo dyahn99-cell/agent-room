@@ -16,7 +16,7 @@ const UPLOADS = path.join(DATA, 'uploads');
 const SHADOW = path.join(DATA, 'shadow');
 const AVATARS = path.join(DATA, 'avatars');
 const KNOW = path.join(DATA, 'knowledge');
-const VERSION = '0.13.2';
+const VERSION = '0.13.3';
 const PIDS_FILE = path.join(DATA, 'pids.json');
 for (const d of [DATA, ROOMS_DIR, UPLOADS, SHADOW, AVATARS, KNOW]) fs.mkdirSync(d, { recursive: true });
 
@@ -1753,7 +1753,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/models' && req.method === 'GET') {
       if (!modelCache || url.searchParams.get('refresh') || now() - modelCache.at > 10 * 60 * 1000) await loadModels(); // 10분 지나면 새로 불러와요
-      return send(res, 200, modelCache.data);
+      // 직접 입력해서 쓴 모델은 목록에 계속 남겨요 (클로드처럼 목록 명령이 없는 엔진도 쓸수록 늘어나게)
+      const data = JSON.parse(JSON.stringify(modelCache.data));
+      const addUsed = (engine, id) => { const c = data[engine]; if (!c || !id || c.models.some((m) => m.id === id)) return; c.models.push({ id, name: id + ' · 직접 입력' }); };
+      for (const pz of personas) addUsed(pz.engine, pz.model);
+      for (const r of rooms.values()) for (const [id, o] of Object.entries(r.agents || {})) if (o && o.model) addUsed(P(id).engine, o.model);
+      return send(res, 200, data);
     }
     if (p === '/api/usage' && req.method === 'GET') return send(res, 200, usage);
     if (p === '/api/stats' && req.method === 'GET') {
