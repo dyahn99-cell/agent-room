@@ -17,7 +17,7 @@ const UPLOADS = path.join(DATA, 'uploads');
 const SHADOW = path.join(DATA, 'shadow');
 const AVATARS = path.join(DATA, 'avatars');
 const KNOW = path.join(DATA, 'knowledge');
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 const PIDS_FILE = path.join(DATA, 'pids.json');
 for (const d of [DATA, ROOMS_DIR, UPLOADS, SHADOW, AVATARS, KNOW]) fs.mkdirSync(d, { recursive: true });
 
@@ -476,6 +476,7 @@ function loadRooms() {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(ROOMS_DIR, f), 'utf8'));
       for (const m of r.messages) if (m.status === 'running') m.status = 'stopped';
+      if (r.job && (r.job.stage === 'build' || r.job.stage === 'review')) r.job.stage = 'stopped'; // 앱이 꺼지며 끊긴 작업
       rooms.set(r.id, r);
     } catch (e) { console.error('방 불러오기 실패', f, e.message); }
   }
@@ -496,7 +497,7 @@ function saveRoom(room, immediate) {
 function roomSummary(r) {
   const last = [...r.messages].reverse().find((m) => m.role !== 'system');
   return {
-    id: r.id, title: r.title, cwd: r.cwd, writer: r.writer, pendingWriter: r.pendingWriter || null, autoTurns: r.autoTurns,
+    id: r.id, title: r.title, cwd: r.cwd, writer: r.writer, pendingWriter: r.pendingWriter || null, job: r.job || null, autoTurns: r.autoTurns,
     defaultAgent: r.defaultAgent, updatedAt: r.updatedAt,
     members: roomMembers(r), teamName: r.teamName || null,
     agents: Object.fromEntries(roomMembers(r).map((a) => [a, ac(r, a)])),
@@ -907,6 +908,7 @@ function buildPrompt(room, agentId, attachments) {
   const memText = String(room.memory || '').split('\n').filter((l) => l.trim()).map((l) => (mm[l.trim()] && mm[l.trim()].approved ? '[확정] ' : '') + l.trim()).join('\n');
   lines.push(`[방 기억 — 지금까지 합의한 내용]\n${memText || '(아직 없음)'}`);
   if (room._debateNote) lines.push(room._debateNote);
+  if (room._jobNote) lines.push(room._jobNote);
   const kn = knowNote(agentId, st);
   if (kn) lines.push(kn);
   const role = ROLES[ac(room, agentId).role];
@@ -1164,11 +1166,11 @@ function systemMsg(room, text) {
   return m;
 }
 
-function enqueue(room, agentId, depth, attachments = [], debate = null) {
+function enqueue(room, agentId, depth, attachments = [], debate = null, step) {
   const rt = runtime(room.id);
   if (!isMemberId(agentId)) return;
-  if (!debate && rt.queue.some((q) => q.agent === agentId && !q.debate)) return;
-  rt.queue.push({ agent: agentId, depth, attachments, debate });
+  if (!debate && !step && rt.queue.some((q) => q.agent === agentId && !q.debate)) return;
+  rt.queue.push({ agent: agentId, depth, attachments, debate, step });
   pushRoom(room);
   pump(room);
 }
@@ -1186,6 +1188,7 @@ async function pump(room) {
   pushRoom(room);
   try { await runAgent(room, job, rt.current); }
   catch (e) { systemMsg(room, '실행 중 오류: ' + e.message); }
+  if (room.job && job.step && job.step !== 'opinion') afterStep(room, job);
   rt.current = null;
   pushRoom(room);
   if (rt.queue.length === 0) notifyIdle(room);
@@ -1200,7 +1203,7 @@ async function runAgent(room, job, cur) {
   const blindRun = !!(job.debate && job.debate.blind && !job.debate.final);
   const writer = room.writer === agentId && !(job.debate && job.debate.blind); // 블라인드 라운드는 정리까지 모두 읽기 전용
 
-  const msg = { id: uid(), role: 'agent', agent: agentId, text: '', status: 'running', ts: now(), startedAt: now(), lastOutAt: null, activity: '준비 중', steps: [], writer };
+  const msg = { id: uid(), role: 'agent', agent: agentId, text: '', status: 'running', ts: now(), startedAt: now(), lastOutAt: null, activity: '준비 중', steps: [], writer, step: job.step };
   if (job.debate) msg.debate = { round: job.debate.round, total: job.debate.total, final: !!job.debate.final };
   if (job.debate && job.debate.blind) msg.blind = { bid: job.debate.bid, final: !!job.debate.final };
   room.messages.push(msg);
@@ -1256,6 +1259,7 @@ async function runAgent(room, job, cur) {
     : job.debate.first
       ? `[시스템] 토론 ${job.debate.round}/${job.debate.total}라운드, 네가 첫 발언자야. 주제에 대한 네 입장을 근거와 함께 먼저 제시해. 결론 내지 말고 "다음:" 줄도 쓰지 마.`
       : `[시스템] 토론 ${job.debate.round}/${job.debate.total}라운드야. 앞사람 의견에 동의할 건 짧게 인정하고, 반박하거나 보탤 것 위주로 네 입장을 말해. 결론 내지 말고 "다음:" 줄도 쓰지 마.`) : null;
+  room._jobNote = jobNote(room, job.step);
   const prompt = buildPrompt(room, agentId, job.attachments || []);
   room._debateNote = null; room._blind = null;
   const ad = adapters[eng(agentId)];
@@ -1592,6 +1596,65 @@ function stopRoom(room) {
 }
 
 // ---------- 사용자 메시지 ----------
+// ---------- 일 맡기기: (의견) → 계획 → 승인 → 제작 → 레드팀 → 고치기 ----------
+const JOB_NOTE = {
+  opinion: '지금은 의견 단계다. 파일을 만들지 않는다. 이 일을 어떻게 하면 좋을지 핵심 의견만 5줄 안으로 말한다. 계획 전체를 쓰지 않는다.',
+  plan: '지금은 계획 단계다. 어떤 파일도 만들거나 고치지 않는다. 사용자는 코드를 모른다. 쉬운 말로 (1) 무엇을 만들지 (2) 구성 (3) 다 됐다고 보는 기준 (4) 꼭 확인해야 할 질문(최대 2개)을 짧게 보여주고, 마지막에 "괜찮으면 [계획 승인]을 눌러주세요"라고 적고 멈춘다.',
+  build: '승인됐다. 지금까지 정한 계획대로 이 폴더에 결과물을 만든다. 문서·발표 자료는 브라우저에서 바로 열리는 HTML 파일 하나(index.html)를 기본으로 한다. 확인하지 못한 수치나 사실은 지어내지 말고 "확인 필요"로 표시한다. 끝나면 만든 파일과 확인이 필요한 곳을 쉬운 말로 알린다.',
+  redteam: '너는 레드팀이다. 방금 만든 결과물 파일을 직접 읽는다. 칭찬하지 않는다. 틀린 것, 빠진 것, 받는 사람이 따질 만한 것을 중요한 순서로 최대 3개만 말하고 각각 어떻게 고치면 되는지 한 줄씩 적는다. 고칠 게 없으면 "문제 없음"이라고만 한다. 파일은 고치지 않는다.',
+  fix: '레드팀 지적을 확인하고 타당한 것만 고친다. 지적마다 "고침" 또는 "안 고침(이유)"를 한 줄씩 남기고, 마지막에 사용자가 직접 확인할 곳을 알려준다.',
+};
+function jobNote(room, step) {
+  const key = step || (room.job && room.job.stage === 'plan' ? 'plan' : null);
+  return key && JOB_NOTE[key] ? `[시스템] ${JOB_NOTE[key]}` : null;
+}
+function createJob(text, team) {
+  const title = clip(text.replace(/\s+/g, ' '), 28);
+  const d = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/[-:T]/g, '').slice(2, 12);
+  const safe = title.replace(/[^0-9A-Za-z가-힣]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'work';
+  const base = path.join(os.homedir(), 'AgentRoom');
+  let cwd = path.join(base, `${d}-${safe}`), n = 2;
+  while (fs.existsSync(cwd)) cwd = path.join(base, `${d}-${safe}-${n++}`);
+  fs.mkdirSync(cwd, { recursive: true });
+  const room = newRoom({ title, cwd, teamId: 'basic' });
+  // 코덱스 보호(샌드박스)가 안 도는 기기에서는 자동 흐름에서 빼요 (중간에 멈추지 않게)
+  const ready = enabledAgents(room).filter((a) => availability[eng(a)] && (eng(a) !== 'codex' || codexSandboxOK() || ac(room, a).noSandbox));
+  const lead = ready.includes('claude') ? 'claude' : ready[0];
+  const others = ready.filter((a) => a !== lead).slice(0, 2);
+  room.job = { mode: team && others.length ? 'team' : 'solo', stage: 'plan', lead: lead || null, reviewer: others[0] || null };
+  room.autoTurns = 0; room.pendingWriter = lead || null; if (lead) { room.defaultAgent = lead; room.lastAgent = lead; }
+  saveRoom(room, true);
+  if (!lead) { systemMsg(room, '지금 쓸 수 있는 AI가 없어요. 로그인 상태를 확인해 주세요.'); return room; }
+  if (room.job.mode === 'team') postUser(room, text, [], { blind: true, participants: others, summarizer: lead, job: true });
+  else postUser(room, text, [], null);
+  return room;
+}
+function startBuild(room) {
+  const j = room.job; j.stage = 'build';
+  enqueue(room, j.lead, 0, [], null, 'build');
+  if (j.mode === 'team' && j.reviewer) { enqueue(room, j.reviewer, 0, [], null, 'redteam'); enqueue(room, j.lead, 0, [], null, 'fix'); }
+  pushRoom(room);
+}
+function afterStep(room, job) {
+  const rt = runtime(room.id); const last = [...room.messages].reverse().find((m) => m.role === 'agent');
+  if ((!last || last.status !== 'done') && job.step !== 'build' && !(rt.current && rt.current.stopped)) {
+    // 결과물은 이미 만들어졌으니, 검토·고치기가 실패해도 살려요
+    rt.queue = rt.queue.filter((q) => !q.step);
+    room.job.stage = 'done';
+    systemMsg(room, `${job.step === 'redteam' ? '레드팀 검토' : '검토 뒤 고치기'}는 못 했어요. 만든 결과물은 그대로 있어요: ${room.cwd}`);
+  } else if (!last || last.status !== 'done') {
+    rt.queue = rt.queue.filter((q) => !q.step);
+    room.job.stage = 'stopped';
+    systemMsg(room, '작업이 중간에 멈췄어요. 이유를 확인하고, 이어가려면 "계속 만들어줘"라고 보내주세요.');
+  } else if (rt.queue.some((q) => q.step)) {
+    room.job.stage = rt.queue[0].step === 'redteam' ? 'review' : 'build';
+  } else {
+    room.job.stage = 'done';
+    systemMsg(room, `작업이 끝났어요. 저장한 곳: ${room.cwd.replace(os.homedir(), '~')}`);
+  }
+  saveRoom(room);
+}
+
 // 승인 대기 방(업그레이드·조사): 사용자가 '승인' 한마디를 해야 수정 담당이 정해져요
 const APPROVE_RE = /^\s*(?:@\S+\s+)?(?:\d+(?:\s*[,.]\s*\d+)*\s*번?\s*)?(?:승인|진행해|진행시켜)(?:해|해줘|할게|합니다|요|줘)?[\s.!~]*$/;
 function grantPending(room) {
@@ -1599,6 +1662,7 @@ function grantPending(room) {
   if (!id || !enabledAgents(room).includes(id)) return;
   room.pendingWriter = null; room.writer = id; room.defaultAgent = id; room.lastAgent = id;
   const sm = systemMsg(room, `승인됐어요. 이제 ${P(id).name}만 파일을 고칠 수 있어요.`); sm.forAgents = true;
+  return true;
 }
 
 function postUser(room, text, attachIds, debate) {
@@ -1607,7 +1671,8 @@ function postUser(room, text, attachIds, debate) {
   if (room._via) { m.via = room._via; room._via = null; }
   room.messages.push(m);
   pushMessage(room, m, true);
-  if (APPROVE_RE.test(text)) grantPending(room);
+  if (APPROVE_RE.test(text) && grantPending(room) && room.job && room.job.stage === 'plan') { startBuild(room); return m; }
+  if (room.job && room.job.stage === 'stopped' && room.writer === room.job.lead && /^\s*계속/.test(text) && !runtime(room.id).current) { startBuild(room); return m; }
   let targets = parseMentions(text);
   const on = enabledAgents(room);
   if (targets.includes('all')) targets = on.filter((a) => availability[eng(a)]);
@@ -1621,10 +1686,10 @@ function postUser(room, text, attachIds, debate) {
   if (debate && debate.blind && Array.isArray(debate.participants)) {
     const parts = debate.participants.filter((t) => on.includes(t) && availability[eng(t)]);
     const sum = on.includes(debate.summarizer) ? debate.summarizer : null;
-    if (parts.length >= 2) {
+    if (parts.length >= (debate.job ? 1 : 2)) {
       const bid = uid();
       m.blind = { bid, participants: parts, summarizer: sum }; pushMessage(room, m, true);
-      parts.forEach((t) => enqueue(room, t, 0, attachments, { blind: true, bid, round: 1, total: 1 }));
+      parts.forEach((t) => enqueue(room, t, 0, attachments, { blind: true, bid, round: 1, total: 1 }, debate.job ? 'opinion' : undefined));
       if (sum) enqueue(room, sum, 0, [], { blind: true, bid, final: true, round: 1, total: 1 });
       room.lastAgent = sum || parts[parts.length - 1];
       pushRoom(room); return m;
@@ -1981,6 +2046,13 @@ const server = http.createServer(async (req, res) => {
       setTimeout(() => { for (const r of rooms.values()) saveRoom(r, true); process.exit(75); }, 400); // 75 = start.sh가 다시 켜줌
       return;
     }
+    if (p === '/api/jobs' && req.method === 'POST') {
+      const b = await readJSON(req);
+      const text = String(b.text || '').trim().slice(0, 4000);
+      if (!text) return send(res, 400, { error: '무엇을 만들지 적어주세요' });
+      const room = createJob(text, !!b.team);
+      return send(res, 200, { ok: true, room: roomSummary(room) });
+    }
     if (p === '/api/selfup' && req.method === 'GET') return send(res, 200, await selfupList());
     if (p === '/api/selfup/start' && req.method === 'POST') {
       const b = await readJSON(req);
@@ -2092,6 +2164,7 @@ const server = http.createServer(async (req, res) => {
         if ('writer' in b && (b.writer === null || isMemberId(b.writer))) {
           if (b.writer && unsafeWriteDir(room.cwd)) return send(res, 400, { error: '홈 폴더나 최상위 폴더에서는 작성 권한을 줄 수 없어요. 프로젝트 폴더로 방 폴더를 바꿔주세요.' });
           room.pendingWriter = null; // 작성 권한을 직접 고르면 승인 대기는 끝
+          if (room.job && room.job.stage === 'plan') room.job = null; // 직접 다루기 시작하면 자동 흐름은 끔
           if (room.writer !== b.writer) {
             room.writer = b.writer;
             const sm = systemMsg(room, b.writer ? `${P(b.writer).name}에게 작성 권한을 줬어요.` : '작성 권한을 거뒀어요. 지금은 모두 읽기만 해요.');

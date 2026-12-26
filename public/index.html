@@ -395,6 +395,31 @@ textarea.reason{width:100%;min-height:90px;border:1px solid var(--line2);border-
   .body{padding-left:0}
   .composer-wrap{padding:0 10px calc(10px + env(safe-area-inset-bottom))}
 }
+/* 일 맡기기 홈 */
+.home{max-width:640px;margin:0 auto;padding:9vh 20px 40px;text-align:center}
+.home h1{font-family:var(--serif,inherit);font-size:28px;margin:0 0 8px}
+.home p{color:var(--text2);margin:0 0 20px;word-break:keep-all}
+.home textarea{width:100%;box-sizing:border-box;background:var(--surface);color:var(--text);border:1px solid var(--line,#0002);border-radius:16px;padding:14px 16px;font:inherit;font-size:16px;resize:vertical;text-align:left}
+.home .chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:12px 0 18px}
+.home .jobrow{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.home .seg{display:flex;flex:1;min-width:260px;background:var(--raised);border-radius:14px;padding:4px;gap:4px}
+.home .seg button{flex:1;border-radius:11px;padding:8px 6px;font-size:14px;color:var(--text2)}
+.home .seg button small{display:block;font-size:11.5px;color:var(--text3);font-weight:400}
+.home .seg button.on{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.home #jobGo{min-width:110px;font-size:16px}
+.home #jobGo:disabled{opacity:.45}
+.home .sub{margin-top:22px;font-size:13px}
+.home .sub a{color:var(--text3)}
+.steps-bar{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 10px;font-size:12.5px;color:var(--text3);border-bottom:1px solid var(--line,#0001);flex-wrap:wrap}
+.steps-bar i{width:14px;height:1px;background:currentColor;opacity:.4}
+.steps-bar span.done{color:var(--text2)}
+.steps-bar span.now{color:#fff;background:#c65f3e;border-radius:999px;padding:2px 10px;font-weight:600}
+.steps-bar b{color:var(--err)}
+.home .seg button{height:auto;line-height:1.35;padding:9px 6px;white-space:normal}
+.home .seg{min-width:100%}
+.home #jobGo{width:100%;height:46px}
+.composer.job .faces{display:none}
+.result-bar{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -535,7 +560,7 @@ function renderShell(){
   $('#app').innerHTML = `
   <aside class="side" id="side">
     <div class="brand"><div class="mark">${I.mark}</div><b>Agent Room</b></div>
-    <button class="newbtn" id="newRoom"><span class="plus">${I.plus}</span>새 방 만들기</button>
+    <button class="newbtn" id="newRoom"><span class="plus">${I.plus}</span>새로 맡기기</button>
     <div style="margin-top:6px">
       <button class="sidebtn" id="sbBrief">📰 브리핑<span id="briefDot"></span></button>
       <button class="sidebtn" id="sbGallery">🖼 결과물 갤러리</button>
@@ -560,7 +585,7 @@ function renderShell(){
     <div class="composer-wrap" id="composerWrap"></div>
   </main>
   <aside class="panel" id="panel"></aside>`;
-  $('#newRoom').onclick = () => openNewRoom();
+  $('#newRoom').onclick = () => goHome();
   $('#sbBrief').onclick = () => { closeSide(); openBriefings(); };
   $('#sbGallery').onclick = () => { closeSide(); openGallery(); };
   $('#sbStats').onclick = () => { closeSide(); openStats(); };
@@ -1077,7 +1102,7 @@ function stepIcon(k){ return I[k] || I.tool; }
 function renderMsg(m){
   if (m.role === 'user'){
     const atts = (m.attachments||[]).length ? `<div class="atts">${m.attachments.map(a=>`<div class="att">${I.file}<span>${esc(a.name)}</span></div>`).join('')}</div>` : '';
-    return `<div class="msg user" id="m-${m.id}">${atts}${m.via==='telegram'?'<div class="dbtag" style="margin-bottom:5px;background:#E0F2FE;color:#075985">📱 텔레그램</div>':''}${m.blind?`<div class="dbtag" style="margin-bottom:5px;cursor:pointer" data-blind="${m.blind.bid}">🙈 블라인드 · ${m.blind.participants.map(id=>esc(agent(id).name)).join(', ')} · 나란히 보기</div>`:''}${m.debate?`<div class="dbtag" style="margin-bottom:5px">토론 시작 · ${m.debate.participants.map(id=>esc(agent(id).name)).join('→')} ×${m.debate.rounds}${m.debate.summarizer?' · 정리 '+esc(agent(m.debate.summarizer).name):''}</div>`:''}<div class="bubble">${esc(m.text)}</div></div>`;
+    return `<div class="msg user" id="m-${m.id}">${atts}${m.via==='telegram'?'<div class="dbtag" style="margin-bottom:5px;background:#E0F2FE;color:#075985">📱 텔레그램</div>':''}${m.blind && !curRoom()?.job?`<div class="dbtag" style="margin-bottom:5px;cursor:pointer" data-blind="${m.blind.bid}">🙈 블라인드 · ${m.blind.participants.map(id=>esc(agent(id).name)).join(', ')} · 나란히 보기</div>`:''}${m.debate?`<div class="dbtag" style="margin-bottom:5px">토론 시작 · ${m.debate.participants.map(id=>esc(agent(id).name)).join('→')} ×${m.debate.rounds}${m.debate.summarizer?' · 정리 '+esc(agent(m.debate.summarizer).name):''}</div>`:''}<div class="bubble">${esc(m.text)}</div></div>`;
   }
   if (m.role === 'manager') return `<div class="msg agent manager" id="m-${m.id}"><div class="who"><div class="av mgr-av">✦</div><span class="n">관리자</span><span class="tag" style="background:var(--raised);color:var(--text2)">Claude</span><span class="time">${fmtTime(m.ts)}</span></div><div class="body"><div class="mgrbox md">${md(m.text)}</div></div></div>`;
   if (m.role === 'system') return `<div class="msg system" id="m-${m.id}"><div>${esc(m.text)}${m.undoCheckpoint?` <button class="linkbtn" data-undo="${m.id}">되돌리기 취소</button>`:''}</div></div>`;
@@ -1108,9 +1133,9 @@ function renderMsg(m){
   if (m.unexpected) tail += `<div class="st-stop" style="color:var(--err)">⚠️ 읽기 전용이었는데 파일이 바뀌었어요. 확인하고 필요하면 되돌리세요.</div>`;
   if (m.changes && m.changes.length){
     const add = m.changes.reduce((s,f)=>s+f.add,0), del = m.changes.reduce((s,f)=>s+f.del,0);
-    const rv = m.review==='approved' ? '<span class="review ok">승인됨</span>' : m.review==='rejected' ? '<span class="review no">반려됨</span>' : `<button class="btn sm primary" data-approve="${m.id}">승인</button><button class="btn sm" data-reject="${m.id}">반려</button>`;
+    const rv = m.review==='approved' ? '<span class="review ok">확인함</span>' : m.review==='rejected' ? '<span class="review no">다시 요청함</span>' : `<button class="btn sm primary" data-approve="${m.id}">괜찮아요</button><button class="btn sm" data-reject="${m.id}">고쳐줘</button>`;
     const html = m.changes.find(f => f.status!=='D' && /\.html?$/i.test(f.path));
-    const rv2 = m.review==='approved' ? '<span class="review ok">승인됨</span>' : m.review==='rejected' ? '<span class="review no">반려됨</span>' : `<button class="btn sm ok" data-approve="${m.id}">승인</button><button class="btn sm" data-reject="${m.id}">반려</button>`;
+    const rv2 = m.review==='approved' ? '<span class="review ok">확인함</span>' : m.review==='rejected' ? '<span class="review no">다시 요청함</span>' : `<button class="btn sm ok" data-approve="${m.id}">괜찮아요</button><button class="btn sm" data-reject="${m.id}">고쳐줘</button>`;
     tail += `<div class="chsum"><span style="color:var(--text3)">${I.edit}</span>파일 ${m.changes.length}개 변경 <span class="add">+${add}</span><span class="del">−${del}</span></div>
       <div class="actbar">${html ? `<a class="btn sm primary" target="_blank" rel="noopener" href="${viewUrl(S.current, html.path)}">${esc(html.path.split('/').pop())} 열어보기</a>` : ''}<button class="btn sm" data-diff="${m.id}">변경 보기</button>${rv2}<button class="btn sm" data-revert="${m.id}">되돌리기</button></div>`;
   } else if (m.writer && m.status !== 'running' && m.checkpoint){
@@ -1119,7 +1144,7 @@ function renderMsg(m){
     tail += `<div class="st-stop">스냅샷을 못 만들어서 이 작업은 되돌리기가 안 돼요</div>`;
   }
   return `<div class="msg agent" id="m-${m.id}">
-    <div class="who">${avatar(m.agent)}<span class="n" style="color:${a.color}">${esc(a.name)}</span>${m.writer?'<span class="tag">작성</span>':''}${m.blind?`<span class="dbtag" style="cursor:pointer" data-blind="${m.blind.bid}">${m.blind.final?'비교 정리':'🙈 블라인드'}</span>`:''}${ROLE_NAME[roomAgent(m.agent).role]&&running?`<span class="role">${ROLE_NAME[roomAgent(m.agent).role]}</span>`:''}<span class="time">${fmtTime(m.ts)}</span>${m.debate?`<span class="dbtag">${m.debate.final?'정리':'토론 '+m.debate.round+'/'+m.debate.total}</span>`:''}${running?`<span class="elapsed" data-start="${m.startedAt||m.ts}" data-last="${m.lastOutAt||''}" data-act="${esc(m.activity||'')}"></span>`:''}</div>
+    <div class="who">${avatar(m.agent)}<span class="n" style="color:${a.color}">${esc(a.name)}</span>${m.writer?'<span class="tag">작성</span>':''}${m.step?`<span class="dbtag">${STEP_NAME[m.step]||''}</span>`:curRoom()?.job && m.blind?`<span class="dbtag">계획</span>`:m.blind?`<span class="dbtag" style="cursor:pointer" data-blind="${m.blind.bid}">${m.blind.final?'비교 정리':'🙈 블라인드'}</span>`:''}${ROLE_NAME[roomAgent(m.agent).role]&&running?`<span class="role">${ROLE_NAME[roomAgent(m.agent).role]}</span>`:''}<span class="time">${fmtTime(m.ts)}</span>${m.debate && !curRoom()?.job?`<span class="dbtag">${m.debate.final?'정리':'토론 '+m.debate.round+'/'+m.debate.total}</span>`:''}${running?`<span class="elapsed" data-start="${m.startedAt||m.ts}" data-last="${m.lastOutAt||''}" data-act="${esc(m.activity||'')}"></span>`:''}</div>
     <div class="body">${stepsHtml}${body}${tail}${!running && m.status!=='error' && m.text ? `<div class="acts"><button data-copymsg="${m.id}">${I.copy} 복사</button><button data-ideamsg="${m.id}">💡 보관</button></div>` : ''}</div></div>`;
 }
 
@@ -1141,7 +1166,7 @@ function bindMsg(el){
     try { upsertRoom(await api('/api/rooms/'+S.current, { method:'PATCH', body:JSON.stringify({ agents:{ codex:{ noSandbox:true } } }) })); await api(`/api/rooms/${S.current}/retry`, { method:'POST', body:JSON.stringify({ msgId:b.dataset.allownosb }) }); } catch(e){ toast(e.message); }
   });
   el.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => api(`/api/rooms/${S.current}/retry`, { method:'POST', body:JSON.stringify({ msgId:b.dataset.retry }) }).catch(e=>toast(e.message)));
-  el.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => api(`/api/rooms/${S.current}/review`, { method:'POST', body:JSON.stringify({ msgId:b.dataset.approve, verdict:'approve' }) }).then(()=>toast('승인했어요')).catch(e=>toast(e.message)));
+  el.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => api(`/api/rooms/${S.current}/review`, { method:'POST', body:JSON.stringify({ msgId:b.dataset.approve, verdict:'approve' }) }).then(()=>toast('확인했어요')).catch(e=>toast(e.message)));
   el.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => openReject(b.dataset.reject));
   el.querySelectorAll('[data-copymsg]').forEach(b => b.onclick = () => { const m=S.messages.find(x=>x.id===b.dataset.copymsg); copyText(m?.text||''); });
   el.querySelectorAll('[data-copycode]').forEach(b => b.onclick = (e) => { e.stopPropagation(); copyText(b.parentElement.querySelector('code').textContent); });
@@ -1153,11 +1178,11 @@ function copyText(t){
 }
 function openReject(msgId){
   const m = S.messages.find(x=>x.id===msgId); if (!m) return; const a = agent(m.agent);
-  showModal(`<header><h2>반려하기</h2><button class="iconbtn" id="mClose">${I.x}</button></header>
+  showModal(`<header><h2>고쳐달라고 하기</h2><button class="iconbtn" id="mClose">${I.x}</button></header>
     <div class="mbody"><p style="margin:0 0 10px;color:var(--text2)"><b style="color:${a.color}">${esc(a.name)}</b>에게 이유가 그대로 다음 지시로 전달돼요.</p>
     <textarea class="reason" id="rjReason" placeholder="예: 버튼 색이 너무 진해. 테스트도 돌려서 결과 보여줘"></textarea>
     <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px"><input type="checkbox" id="rjRevert"> 파일도 이 작업 전으로 되돌리기</label></div>
-    <footer><button class="btn" id="mCancel">취소</button><button class="btn primary" id="mOk">반려 보내기</button></footer>`);
+    <footer><button class="btn" id="mCancel">취소</button><button class="btn primary" id="mOk">보내기</button></footer>`);
   $('#mClose').onclick = $('#mCancel').onclick = closeOverlays;
   setTimeout(()=>$('#rjReason').focus(),50);
   $('#mOk').onclick = async () => {
@@ -1169,14 +1194,65 @@ function openReject(msgId){
   };
 }
 
+const EXAMPLES = [
+  ['📑 세미나 자료', 'AMS(공압 관리 시스템) 고객 세미나 슬라이드를 HTML로 만들어줘. 30분 발표, 설비 담당자 대상.'],
+  ['🧮 업무용 도구', '에어 누설량을 넣으면 연간 손실 비용을 계산해 주는 화면을 만들어줘.'],
+  ['⚖️ 두 안 비교', '아래 두 안을 비교해서 어느 쪽이 나은지 근거와 함께 한 장으로 정리해줘.\n1안: \n2안: '],
+];
+function renderHome(el){
+  const team = store.get('ar_team') !== '0';
+  el.innerHTML = `<div class="home">
+    <h1>무엇을 만들어 드릴까요?</h1>
+    <p>말로 맡기면 계획부터 보여드려요. 승인하기 전에는 아무것도 만들지 않아요.</p>
+    <textarea id="jobText" rows="4" placeholder="예: 다음 주 고객 세미나에 쓸 AMS 소개 자료">${esc(store.get('ar_jobdraft')||'')}</textarea>
+    <div class="chips">${EXAMPLES.map((e,i)=>`<button class="btn sm" data-ex="${i}">${esc(e[0])}</button>`).join('')}</div>
+    <div class="jobrow">
+      <div class="seg" role="group" aria-label="작업 방식">
+        <button data-team="1" class="${team?'on':''}">팀으로 검토<small>의견 → 제작 → 레드팀</small></button>
+        <button data-team="0" class="${team?'':'on'}">혼자 빠르게<small>한 명이 바로 제작</small></button>
+      </div>
+      <button class="btn primary" id="jobGo">맡기기</button>
+    </div>
+    <p class="sub"><a href="#" id="emptyNew">폴더를 직접 골라 빈 방 만들기</a></p>
+  </div>`;
+  const t = $('#jobText'), go = $('#jobGo');
+  const sync = () => { store.set('ar_jobdraft', t.value); go.disabled = !t.value.trim(); }; sync();
+  t.oninput = sync;
+  el.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => { t.value = EXAMPLES[b.dataset.ex][1]; sync(); t.focus(); });
+  el.querySelectorAll('[data-team]').forEach(b => b.onclick = () => { store.set('ar_team', b.dataset.team); el.querySelectorAll('[data-team]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#emptyNew').onclick = (e) => { e.preventDefault(); openNewRoom(); };
+  go.onclick = async () => {
+    go.disabled = true; go.textContent = '준비 중…'; askNotify();
+    try {
+      const d = await api('/api/jobs', { method:'POST', body:JSON.stringify({ text:t.value.trim(), team: store.get('ar_team') !== '0' }) });
+      store.set('ar_jobdraft',''); upsertRoom(d.room); await openRoom(d.room.id);
+    } catch(e){ toast(e.message); go.disabled = false; go.textContent = '맡기기'; }
+  };
+}
+function goHome(){
+  closeOverlays(); S.current = null; store.set('ar_room',''); S.messages = []; S.pending = [];
+  renderSide(); renderTop(); renderComposer(); renderThread(); renderPanel();
+}
+const STEP_NAME = { opinion:'의견', build:'제작', redteam:'레드팀', fix:'고치기' };
+function resultBar(r){
+  const files = S.messages.flatMap(m => m.changes || []).filter(f => f.status !== 'D').map(f => f.path);
+  const html = [...files].reverse().find(p => /(^|\/)index\.html?$/i.test(p)) || [...files].reverse().find(p => /\.html?$/i.test(p));
+  if (!files.length) return `<div class="result-bar"><b>끝났지만 만들어진 파일이 없어요</b><span>아래 답을 확인해 주세요</span></div>`;
+  return `<div class="result-bar"><b>다 됐어요</b>${html ? `<a class="btn primary" target="_blank" rel="noopener" href="${viewUrl(r.id, html)}">결과 열어보기</a>` : ''}<button class="btn" id="openResults">결과물 ${new Set(files).size}개 보기</button></div>`;
+}
+function jobBar(r){
+  const j = r.job; if (!j) return '';
+  const steps = j.mode === 'team' ? ['의견','계획','승인','제작','레드팀','완료'] : ['계획','승인','제작','완료'];
+  let now = j.stage === 'plan' ? (r.busy ? (j.mode === 'team' && !S.messages.some(m => m.blind && m.blind.final) ? '의견' : '계획') : '승인') : j.stage === 'review' ? '레드팀' : j.stage === 'done' ? '완료' : '제작';
+  const at = steps.indexOf(now);
+  return `<div class="steps-bar">${steps.map((s,i)=>`<span class="${i<at||j.stage==='done'?'done':i===at?'now':''}">${s}</span>`).join('<i></i>')}${j.stage==='stopped'?'<b>멈춤</b>':''}</div>${j.stage==='done'&&!r.busy?resultBar(r):''}`;
+}
+
 function renderThread(){
   const el = $('#thread'); if (!el) return;
   const r = curRoom();
   if (!r){
-    el.innerHTML = `<div class="empty"><div class="faces">${S.agents.map(a=>avatar(a.id)).join('')}</div>
-      <h1>셋이 같이 일하는 방</h1><p>클로드, 코덱스, 오픈코드를 한 방에 불러서 의견을 듣고, 한 명에게만 작업을 맡기세요.</p>
-      <div style="margin-top:22px"><button class="btn primary" id="emptyNew">새 방 만들기</button></div></div>`;
-    $('#emptyNew').onclick = () => openNewRoom(); return;
+    renderHome(el); return;
   }
   if (!S.messages.length){
     el.innerHTML = `<div class="empty"><div class="faces">${S.agents.map(a=>avatar(a.id)).join('')}</div>
@@ -1208,13 +1284,13 @@ function renderComposer(){
   const r = curRoom();
   if (!r){ wrap.innerHTML=''; return; }
   const draft = $('#inp') ? $('#inp').value : (store.get('ar_draft_'+r.id) || '');
-  wrap.innerHTML = `<div class="composer">
+  wrap.innerHTML = `<div class="composer${r.job?' job':''}">
     <div class="mentions" id="mentions"></div>
     <div class="cmds" id="cmds"></div>
     <div class="pending" id="pending"></div>
     <div class="target" id="target"></div>
     <div class="faces">${onAgents().map(a=>`<button data-m="${esc(a.name)}" data-id="${a.id}">${avatar(a.id)}${esc(a.name)}</button>`).join('')}<button class="all" data-m="전체" data-id="all">전체</button><button class="debate ${S.debate?'on':''}" id="debateBtn">💬 토론${S.debate?' 켜짐':''}</button></div>
-    <textarea class="inp" id="inp" rows="1" enterkeyhint="send" placeholder="메시지 입력 · / 로 명령 · Shift+Enter 줄바꿈"></textarea>
+    <textarea class="inp" id="inp" rows="1" enterkeyhint="send" placeholder="${r.job ? '고칠 점이나 답을 적어주세요' : '메시지 입력 · / 로 명령 · Shift+Enter 줄바꿈'}"></textarea>
     <div class="crow">
       <button class="iconbtn" id="attach" title="파일 첨부">${I.clip}</button>
       <input type="file" id="file" multiple hidden>
@@ -1257,7 +1333,15 @@ function updateBusy(){
     act.innerHTML = `<button class="send" id="sendBtn" title="보내기">${I.send}</button>`;
     $('#sendBtn').onclick = sendMsg;
   }
+  updateJobBar();
   updateSend();
+}
+function updateJobBar(){
+  const r = curRoom(); const th = $('#thread'); if (!th) return;
+  let bar = $('#jobBar');
+  if (!bar){ bar = document.createElement('div'); bar.id = 'jobBar'; const sc = $('#scroll'); sc.parentElement.insertBefore(bar, sc); }
+  bar.innerHTML = r ? jobBar(r) : '';
+  const all = $('#openResults'); if (all) all.onclick = () => openPanel('results');
 }
 function updateSend(){ const b=$('#sendBtn'), t=$('#inp'); if (b && t) b.disabled = !(t.value.trim() || S.pending.length) || S.uploading>0; }
 
@@ -1667,7 +1751,7 @@ function resultsHTML(r){
       ${imgs.size ? `<div class="rsec">이미지·스크린샷</div><div class="thumbs">${[...imgs].map(p=>`<img loading="lazy" src="/api/rooms/${r.id}/file?path=${encodeURIComponent(p)}&token=${encodeURIComponent(TOKEN)}" alt="${esc(p)}" title="${esc(p)}">`).join('')}</div>` : ''}
       <div class="rsec">작업별 변경 (${sets.length})</div>
       ${sets.length ? sets.slice().reverse().map(m => { const a=agent(m.agent); const add=m.changes.reduce((s,f)=>s+f.add,0), del=m.changes.reduce((s,f)=>s+f.del,0);
-        return `<div class="ritem"><div class="t">${avatar(m.agent,22)}<b style="color:${a.color}">${esc(a.name)}</b><span style="color:var(--text3)">${fmtTime(m.ts)}</span><span class="add">+${add}</span><span class="del">−${del}</span>${m.review==='approved'?'<span class="review ok">승인됨</span>':m.review==='rejected'?'<span class="review no">반려됨</span>':''}<span class="spacer"></span><button class="linkbtn" data-diff="${m.id}">보기</button><button class="linkbtn muted" data-revert="${m.id}">되돌리기</button></div>
+        return `<div class="ritem"><div class="t">${avatar(m.agent,22)}<b style="color:${a.color}">${esc(a.name)}</b><span style="color:var(--text3)">${fmtTime(m.ts)}</span><span class="add">+${add}</span><span class="del">−${del}</span>${m.review==='approved'?'<span class="review ok">확인함</span>':m.review==='rejected'?'<span class="review no">다시 요청함</span>':''}<span class="spacer"></span><button class="linkbtn" data-diff="${m.id}">보기</button><button class="linkbtn muted" data-revert="${m.id}">되돌리기</button></div>
           <div class="fl">${m.changes.map(f=>`<span class="s s-${f.status}" style="display:inline-grid;width:16px;height:16px;font-size:10px;border-radius:4px;place-items:center;margin-right:4px">${f.status}</span>${esc(f.path)}`).join('<br>')}</div></div>`; }).join('') : '<div style="color:var(--text3);font-size:13px;padding:6px 2px">아직 작성 권한으로 한 작업이 없어요</div>'}
       ${ups.length ? `<div class="rsec">내가 올린 파일</div>${ups.map(u=>`<div class="fl">${I.file} ${esc(u.name)}</div>`).join('')}` : ''}
     </div>`;

@@ -45,7 +45,7 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
     if (mm[2] === 'getUpdates') { for (let i = 0; i < 6; i++) { const u = TG.updates.filter((x) => x.update_id >= (b.offset || 0)); if (u.length) return j({ ok: true, result: u }); await sleep(50); } return j({ ok: true, result: [] }); }
     j({ ok: true, result: {} });
   }).listen(8792, '127.0.0.1');
-  const srv = spawn('node', [path.join(ROOT, 'server.js')], { env: { ...process.env, AGENT_ROOM_NO_APT: '1', AGENT_ROOM_TG_API: 'http://127.0.0.1:8792', AGENT_ROOM_INBOX_REMOTE: BARE, AGENT_ROOM_CONFIG: path.join(TMP, 'config.json'), AGENT_ROOM_DATA: DATA, MOCK_LOG: LOG, AGENT_ROOM_TEST_SNAPSHOT_DELAY: '800', CODEX_HOME: path.join(TMP, 'codexhome') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn('node', [path.join(ROOT, 'server.js')], { env: { ...process.env, AGENT_ROOM_NO_APT: '1', AGENT_ROOM_TG_API: 'http://127.0.0.1:8792', AGENT_ROOM_INBOX_REMOTE: BARE, AGENT_ROOM_CONFIG: path.join(TMP, 'config.json'), AGENT_ROOM_DATA: DATA, HOME: path.join(TMP, 'home'), MOCK_LOG: LOG, AGENT_ROOM_TEST_SNAPSHOT_DELAY: '800', CODEX_HOME: path.join(TMP, 'codexhome') }, stdio: ['ignore', 'pipe', 'pipe'] });
   let srvOut = ''; srv.stdout.on('data', (d) => srvOut += d); srv.stderr.on('data', (d) => srvOut += d);
   for (let i = 0; i < 50 && !fs.existsSync(path.join(DATA, 'url.txt')); i++) await sleep(100);
   TOK = fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
@@ -440,6 +440,25 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
       const r2 = await room(rid2);
       const t3 = (await api('/api/templates', { method: 'POST', body: JSON.stringify({ remove: mine.id }) })).body;
       check('지금 방을 템플릿으로 저장·사용·삭제', mine.mode === 'blind' && JSON.stringify(r2.members) === JSON.stringify(r.members) && /공정하게/.test(r2.memo) && !t3.some((x) => x.id === mine.id), JSON.stringify([mine, r2.members])); }
+    // 일 맡기기: 계획 → 승인 → 제작 → 레드팀 → 고치기
+    for (const team of [false, true]) {
+      fs.writeFileSync(LOG, '');
+      const res = (await api('/api/jobs', { method: 'POST', body: JSON.stringify({ text: '세미나 자료 만들어줘', team }) })).body;
+      const rid = res.room.id; let r = await idle(rid);
+      const label = team ? '팀' : '혼자';
+      check(`일 맡기기(${label}): 새 폴더 + 승인 전 작성 권한 없음`, r.cwd.startsWith(path.join(TMP, 'home', 'AgentRoom')) && !r.writer && r.pendingWriter === 'claude' && r.job.stage === 'plan' && !fs.readFileSync(LOG, 'utf8').includes('writer=true'), JSON.stringify([r.cwd, r.writer, r.job]));
+      fs.writeFileSync(LOG, '');
+      await api(`/api/rooms/${rid}/messages`, { method: 'POST', body: JSON.stringify({ text: '승인' }) });
+      r = await idle(rid);
+      const runs = fs.readFileSync(LOG, 'utf8').match(/===== \w+ writer=\w+/g) || [];
+      check(`일 맡기기(${label}): 승인 뒤 ${team ? '제작→레드팀→고치기' : '제작 한 번'} 후 완료`, r.job.stage === 'done' && r.writer === 'claude' && runs.length === (team ? 3 : 1) && /writer=true/.test(runs[0]) && fs.existsSync(path.join(r.cwd, 'slides', 'index.html')) && (!team || (/writer=false/.test(runs[1]) && /writer=true/.test(runs[2]))), JSON.stringify([r.job, runs, r.messages.slice(-6).map((m) => [m.agent || m.role, m.status, m.text.slice(0, 120)])]));
+    }
+    { const rid = (await api('/api/jobs', { method: 'POST', body: JSON.stringify({ text: '계산기 만들어줘', team: false }) })).body.room.id; await idle(rid);
+      const say = (t) => api(`/api/rooms/${rid}/messages`, { method: 'POST', body: JSON.stringify({ text: t }) });
+      await say('승인'); await sleep(100); await api(`/api/rooms/${rid}/stop`, { method: 'POST' }); let r = await idle(rid); const s1 = r.job.stage;
+      await say('계속 만들어줘'); r = await idle(rid);
+      check('일 맡기기: 중지하면 멈춤 → "계속"이면 이어서 완료', s1 === 'stopped' && r.job.stage === 'done', JSON.stringify([s1, r.job])); }
+    check('일 맡기기: 빈 요청은 거절', (await api('/api/jobs', { method: 'POST', body: JSON.stringify({ text: ' ' }) })).status === 400);
   } catch (e) { check('테스트 실행', false, e.stack); }
   tgSrv.close(); tgSrv.closeAllConnections && tgSrv.closeAllConnections();
   srv.kill('SIGTERM'); await sleep(500);
