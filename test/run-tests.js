@@ -312,6 +312,26 @@ const newRoom = async (title, cwd, teamId) => (await api('/api/rooms', { method:
       await api(`/api/rooms/${rid}/messages`, { method: 'POST', body: JSON.stringify({ text: '@레저 이어서' }) }); await idle(rid);
       const lg = fs.readFileSync(LOG, 'utf8');
       check('블라인드가 끝나면 가려졌던 답을 나중에 보여줌', lg.includes('[마커스] 클로드입니다'), lg.slice(0, 300)); }
+    // 23b. 흐름 화면: 카드 답, 골라 섞기, 만들어 줘
+    { const d = W('flow'); const rid = await newRoom('흐름', d);
+      fs.writeFileSync(LOG, '');
+      await api(`/api/rooms/${rid}/messages`, { method: 'POST', body: JSON.stringify({ text: '뭘 먼저 말할까?', debate: { blind: true, card: true, participants: ['claude', 'codex', 'opencode'], summarizer: null } }) });
+      let r = await idle(rid);
+      const q = r.messages.find((x) => x.role === 'user'); const cards = r.messages.filter((x) => x.role === 'agent');
+      check('흐름: 질문 하나에 카드 답 여러 개', q.card && cards.length >= 2 && cards.every((x) => x.card && x.blind.bid === q.blind.bid) && cards[0].text.startsWith('고객 고민부터'), JSON.stringify(cards.map((x) => [x.agent, x.card, x.text.slice(0, 20)])));
+      check('흐름: 카드 형식 요청이 전달됨', fs.readFileSync(LOG, 'utf8').includes('카드 형식으로 답해'), 'no note');
+      const one = await api(`/api/rooms/${rid}/mix`, { method: 'POST', body: JSON.stringify({ bid: q.blind.bid, picks: [cards[0].id] }) });
+      check('흐름: 하나만으로는 섞지 않음', one.status === 400, one.status);
+      fs.writeFileSync(LOG, '');
+      await api(`/api/rooms/${rid}/mix`, { method: 'POST', body: JSON.stringify({ bid: q.blind.bid, picks: [cards[0].id, cards[1].id] }) });
+      r = await idle(rid); const mixed = r.messages.filter((x) => x.role === 'agent').pop(); const mlog = fs.readFileSync(LOG, 'utf8');
+      check('흐름: 고른 것만 섞음 (읽기 전용)', mixed.mix && mixed.mix.bid === q.blind.bid && mixed.text.startsWith('배관 그림') && /writer=false/.test(mlog) && mlog.includes('[클로드의 의견]') && (mlog.match(/의 의견\]\n/g) || []).length === 2, JSON.stringify([mixed.mix, mixed.text, cards.map((x) => x.agent), mlog.slice(0, 200)]));
+      check('흐름: 만들기 전에는 파일이 없음', !fs.existsSync(path.join(d, 'slides')) && !r.writer, r.writer);
+      const mk = await api(`/api/rooms/${rid}/make`, { method: 'POST', body: JSON.stringify({ picks: [mixed.id] }) });
+      r = await idle(rid);
+      check('흐름: 만들어 줘 → 한 명이 만들고 검토까지', mk.status === 200 && r.job.stage === 'done' && r.writer === r.job.lead && fs.existsSync(path.join(d, 'slides', 'index.html')), JSON.stringify([mk.status, r.job, r.writer]));
+      const bad = await api(`/api/rooms/${rid}/make`, { method: 'POST', body: JSON.stringify({ picks: ['nope'] }) });
+      check('흐름: 고른 게 없으면 만들지 않음', bad.status === 400, bad.status); }
     // 24. ACP 엔진 전문가
     { const d = W('acp'); const rid = await newRoom('ACP', d);
       const bad = await api('/api/personas', { method: 'POST', body: JSON.stringify({ name: '빈명령', engine: 'acp' }) });

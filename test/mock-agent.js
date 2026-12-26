@@ -38,6 +38,8 @@ async function main() {
   if (/아이디어줘/.test(lastUser)) reply += `\n\n나중에 해볼 아이디어: 다음엔 사례 영상도 넣자`;
   if (/자료봐/.test(lastUser)) reply += '\n\n단가는 120원이야 [자료: 단가표.txt] 그리고 사양은 [자료: 사양서.docx, 없는파일.pdf]';
   if (/언급만/.test(lastUser) && kind === 'claude') reply += '\n\n@코덱스 말도 일리가 있어.\n> @오픈코드 인용';
+  if (/골라서 합쳐줘/.test(prompt.slice(-6000))) reply = '배관 그림을 먼저 보여주고 묻기\n- 안티의 그림으로 시작해요\n- 클로드의 질문을 첫 장에 넣어요';
+  else if (/카드 형식으로 답해/.test(prompt.slice(-2500))) reply = { claude: '고객 고민부터 꺼내요\n- "어디서 새는지 아세요?"로 열어요\n- 제품 설명은 뒤로 미뤄요\n---\n설비 담당자는 손실부터 궁금해해요.', codex: '근거 있는 숫자만 써요\n- 절감 효과는 자료를 받은 뒤에\n- 설치 조건을 한 줄 넣어요', opencode: '그림 한 장으로 보여줘요\n- 배관도에 측정 위치를 표시해요\n- 글은 장마다 세 줄만' }[kind];
   const slow = /느리게/.test(lastUser);
   if (/실패멘션/.test(lastUser)) { out(kind==='claude'?{ type: 'assistant', message: { content: [{ type: 'text', text: '반쯤 하다 망했어 @코덱스 도와줘' }] } }:{type:'x'}); process.stderr.write('boom\n'); process.exit(2); }
   if (/실패/.test(lastUser)) { process.stderr.write('API key invalid: 401 Unauthorized\n'); process.exit(1); }

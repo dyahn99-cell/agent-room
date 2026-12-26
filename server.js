@@ -17,7 +17,7 @@ const UPLOADS = path.join(DATA, 'uploads');
 const SHADOW = path.join(DATA, 'shadow');
 const AVATARS = path.join(DATA, 'avatars');
 const KNOW = path.join(DATA, 'knowledge');
-const VERSION = '0.15.0';
+const VERSION = '0.16.0';
 const PIDS_FILE = path.join(DATA, 'pids.json');
 for (const d of [DATA, ROOMS_DIR, UPLOADS, SHADOW, AVATARS, KNOW]) fs.mkdirSync(d, { recursive: true });
 
@@ -1166,11 +1166,11 @@ function systemMsg(room, text) {
   return m;
 }
 
-function enqueue(room, agentId, depth, attachments = [], debate = null, step) {
+function enqueue(room, agentId, depth, attachments = [], debate = null, step, mix) {
   const rt = runtime(room.id);
   if (!isMemberId(agentId)) return;
   if (!debate && !step && rt.queue.some((q) => q.agent === agentId && !q.debate)) return;
-  rt.queue.push({ agent: agentId, depth, attachments, debate, step });
+  rt.queue.push({ agent: agentId, depth, attachments, debate, step, mix });
   pushRoom(room);
   pump(room);
 }
@@ -1188,7 +1188,7 @@ async function pump(room) {
   pushRoom(room);
   try { await runAgent(room, job, rt.current); }
   catch (e) { systemMsg(room, '실행 중 오류: ' + e.message); }
-  if (room.job && job.step && job.step !== 'opinion') afterStep(room, job);
+  if (room.job && ['build', 'redteam', 'fix'].includes(job.step)) afterStep(room, job);
   rt.current = null;
   pushRoom(room);
   if (rt.queue.length === 0) notifyIdle(room);
@@ -1201,11 +1201,13 @@ async function runAgent(room, job, cur) {
   if (eng(agentId) === 'acp') a.command = splitCmd(P(agentId).acpCommand)[0] || '';
   const st = room.agentState[agentId] || (room.agentState[agentId] = {});
   const blindRun = !!(job.debate && job.debate.blind && !job.debate.final);
-  const writer = room.writer === agentId && !(job.debate && job.debate.blind); // 블라인드 라운드는 정리까지 모두 읽기 전용
+  const writer = room.writer === agentId && !(job.debate && job.debate.blind) && !job.mix; // 블라인드 라운드와 섞기는 읽기 전용
 
   const msg = { id: uid(), role: 'agent', agent: agentId, text: '', status: 'running', ts: now(), startedAt: now(), lastOutAt: null, activity: '준비 중', steps: [], writer, step: job.step };
   if (job.debate) msg.debate = { round: job.debate.round, total: job.debate.total, final: !!job.debate.final };
   if (job.debate && job.debate.blind) msg.blind = { bid: job.debate.bid, final: !!job.debate.final };
+  if (job.debate && job.debate.card && !job.debate.final) msg.card = true;
+  if (job.mix) { msg.mix = { bid: job.mix.bid }; msg.card = true; }
   room.messages.push(msg);
   pushMessage(room, msg, true);
 
@@ -1259,7 +1261,8 @@ async function runAgent(room, job, cur) {
     : job.debate.first
       ? `[시스템] 토론 ${job.debate.round}/${job.debate.total}라운드, 네가 첫 발언자야. 주제에 대한 네 입장을 근거와 함께 먼저 제시해. 결론 내지 말고 "다음:" 줄도 쓰지 마.`
       : `[시스템] 토론 ${job.debate.round}/${job.debate.total}라운드야. 앞사람 의견에 동의할 건 짧게 인정하고, 반박하거나 보탤 것 위주로 네 입장을 말해. 결론 내지 말고 "다음:" 줄도 쓰지 마.`) : null;
-  room._jobNote = jobNote(room, job.step);
+  if (msg.card && room._debateNote) room._debateNote += '\n' + CARD_NOTE;
+  room._jobNote = job.mix ? job.mix.note : (msg.card && !job.step) ? null : jobNote(room, job.step);
   const prompt = buildPrompt(room, agentId, job.attachments || []);
   room._debateNote = null; room._blind = null;
   const ad = adapters[eng(agentId)];
@@ -1608,6 +1611,46 @@ function jobNote(room, step) {
   const key = step || (room.job && room.job.stage === 'plan' ? 'plan' : null);
   return key && JOB_NOTE[key] ? `[시스템] ${JOB_NOTE[key]}` : null;
 }
+// 흐름 화면의 카드 형식: 한눈에 비교하고 골라 섞을 수 있게 짧게 받아요
+const CARD_NOTE = '[시스템] 카드 형식으로 답해. 첫 줄은 네 결론 제목(20자 안, 머리표·따옴표 없이). 다음 두 줄은 근거를 "- "로 시작해 한 줄씩(각 45자 안). 더 설명할 게 있으면 "---" 한 줄을 쓰고 그 아래에 써.';
+function mixNote(picks) {
+  return `[시스템] 사용자가 아래 의견들을 골랐어. 골라서 합쳐줘. 겹치는 말은 하나로 합치고, 고르지 않은 의견은 넣지 마. 서로 어긋나는 내용이 있으면 멋대로 섞지 말고 근거 줄에 "A로 할까, B로 할까?"처럼 물어봐. 파일은 고치지 마.\n\n${picks.map((m) => `[${P(m.agent).name}의 의견]\n${clip(m.text, 1500)}`).join('\n\n')}\n\n${CARD_NOTE}`;
+}
+const roomBusy = (room) => !!(runtime(room.id).current || runtime(room.id).queue.length);
+const pickedMsgs = (room, ids) => (Array.isArray(ids) ? ids : []).map((id) => room.messages.find((m) => m.id === id && m.role === 'agent' && m.status === 'done')).filter(Boolean);
+const readyAgents = (room) => enabledAgents(room).filter((a) => availability[eng(a)] && (eng(a) !== 'codex' || codexSandboxOK() || ac(room, a).noSandbox));
+
+// 고른 의견 섞기 (읽기 전용)
+function mixPicks(room, bid, ids) {
+  const picks = pickedMsgs(room, ids).filter((m) => (m.blind && m.blind.bid === bid) || (m.mix && m.mix.bid === bid));
+  if (picks.length < 2) return '섞으려면 두 개 이상 골라주세요';
+  const ready = readyAgents(room);
+  const who = [room.job && room.job.lead, 'claude', ...ready].find((a) => a && ready.includes(a));
+  if (!who) return '지금 쓸 수 있는 AI가 없어요';
+  const m = { id: uid(), role: 'user', text: `고른 ${picks.length}개를 섞어줘 (${picks.map((x) => P(x.agent).name).join(', ')})`, ts: now(), attachments: [], mix: { bid, picks: picks.map((x) => x.id) } };
+  room.messages.push(m); pushMessage(room, m, true);
+  enqueue(room, who, 0, [], null, 'mix', { bid, note: mixNote(picks) });
+  return null;
+}
+
+// '만들어 줘': 사용자가 누른 것이 곧 승인
+function makeFrom(room, ids) {
+  const picks = pickedMsgs(room, ids);
+  if (!picks.length) return '만들 내용을 하나 이상 골라주세요';
+  if (unsafeWriteDir(room.cwd)) return '홈 폴더에서는 만들 수 없어요. "새로 맡기기"로 시작해 주세요.';
+  const ready = readyAgents(room);
+  const lead = [room.job && room.job.lead, 'claude', ...ready].find((a) => a && ready.includes(a));
+  if (!lead) return '지금 쓸 수 있는 AI가 없어요';
+  const others = ready.filter((a) => a !== lead);
+  const m = { id: uid(), role: 'user', text: `이 내용으로 만들어 줘.\n\n${picks.map((x) => clip(x.text, 2500)).join('\n\n')}`, ts: now(), attachments: [], make: { picks: picks.map((x) => x.id) } };
+  room.messages.push(m); pushMessage(room, m, true);
+  room.job = { mode: room.job ? room.job.mode : (others.length ? 'team' : 'solo'), stage: 'plan', lead, reviewer: others[0] || null };
+  if (room.job.mode === 'team' && !room.job.reviewer) room.job.mode = 'solo';
+  room.pendingWriter = lead;
+  grantPending(room); startBuild(room);
+  return null;
+}
+
 function createJob(text, team) {
   const title = clip(text.replace(/\s+/g, ' '), 28);
   const d = new Date(Date.now() + 9 * 3600e3).toISOString().replace(/[-:T]/g, '').slice(2, 12);
@@ -1625,7 +1668,7 @@ function createJob(text, team) {
   room.autoTurns = 0; room.pendingWriter = lead || null; if (lead) { room.defaultAgent = lead; room.lastAgent = lead; }
   saveRoom(room, true);
   if (!lead) { systemMsg(room, '지금 쓸 수 있는 AI가 없어요. 로그인 상태를 확인해 주세요.'); return room; }
-  if (room.job.mode === 'team') postUser(room, text, [], { blind: true, participants: others, summarizer: lead, job: true });
+  if (room.job.mode === 'team') postUser(room, text, [], { blind: true, participants: others, summarizer: lead, job: true, card: true });
   else postUser(room, text, [], null);
   return room;
 }
@@ -1684,12 +1727,12 @@ function postUser(room, text, attachIds, debate) {
     if (pick) targets = [pick];
   }
   if (debate && debate.blind && Array.isArray(debate.participants)) {
-    const parts = debate.participants.filter((t) => on.includes(t) && availability[eng(t)]);
+    const parts = debate.participants.filter((t) => (debate.card ? readyAgents(room) : on).includes(t) && availability[eng(t)]);
     const sum = on.includes(debate.summarizer) ? debate.summarizer : null;
-    if (parts.length >= (debate.job ? 1 : 2)) {
+    if (parts.length >= (debate.job || debate.card ? 1 : 2)) {
       const bid = uid();
-      m.blind = { bid, participants: parts, summarizer: sum }; pushMessage(room, m, true);
-      parts.forEach((t) => enqueue(room, t, 0, attachments, { blind: true, bid, round: 1, total: 1 }, debate.job ? 'opinion' : undefined));
+      m.blind = { bid, participants: parts, summarizer: sum }; if (debate.card) m.card = true; pushMessage(room, m, true);
+      parts.forEach((t) => enqueue(room, t, 0, attachments, { blind: true, bid, round: 1, total: 1, card: !!debate.card }, debate.job ? 'opinion' : undefined));
       if (sum) enqueue(room, sum, 0, [], { blind: true, bid, final: true, round: 1, total: 1 });
       room.lastAgent = sum || parts[parts.length - 1];
       pushRoom(room); return m;
@@ -2232,6 +2275,12 @@ const server = http.createServer(async (req, res) => {
         if (!text && !(b.attachments || []).length) return send(res, 400, { error: '내용이 없어요' });
         postUser(room, text || '(첨부 파일)', b.attachments, b.debate || null);
         return send(res, 200, { ok: true });
+      }
+      if ((sub === '/mix' || sub === '/make') && req.method === 'POST') {
+        const b = await readJSON(req);
+        if (roomBusy(room)) return send(res, 409, { error: '지금 답하는 중이에요. 끝난 뒤에 눌러주세요.' });
+        const err = sub === '/mix' ? mixPicks(room, String(b.bid || ''), b.picks) : makeFrom(room, b.picks);
+        return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true });
       }
       if (sub === '/stop' && req.method === 'POST') { stopRoom(room); return send(res, 200, { ok: true }); }
       if (sub === '/memory' && req.method === 'POST') {
